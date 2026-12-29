@@ -23,6 +23,64 @@ let cronJobs: Map<string, ReturnType<typeof cron.schedule>> = new Map();
 let isInitialized = false;
 
 /**
+ * Αν η βάση δεν απαντά τη στιγμή που ξεκινά η εφαρμογή, δοκιμάζουμε ξανά. Χωρίς
+ * αυτό, όλες οι εργασίες έμεναν σταματημένες μέχρι την επόμενη επανεκκίνηση.
+ */
+const INIT_RETRY_MS = 30_000;
+let initRetry: ReturnType<typeof setTimeout> | null = null;
+
+function retryInitialization() {
+  if (initRetry) return;
+  console.warn(`[CRON] Νέα προσπάθεια εκκίνησης σε ${INIT_RETRY_MS / 1000} δευτερόλεπτα`);
+  initRetry = setTimeout(() => {
+    initRetry = null;
+    void initializeCronJobs();
+  }, INIT_RETRY_MS);
+}
+
+/**
+ * Γράφει στο ιστορικό έναν συγχρονισμό που απέτυχε, όποια κι αν είναι η αιτία.
+ * Το ίδιο σφάλμα γράφεται μία φορά την ώρα: κάποιες εργασίες τρέχουν ανά λεπτό.
+ */
+async function recordSyncFailure(
+  integration: { id: string; userId: string; name: string },
+  startedAt: Date,
+  message: string
+) {
+  const error = message.slice(0, 1000);
+  try {
+    const last = await prisma.cronJobLog.findFirst({
+      where: { integrationId: integration.id },
+      orderBy: { startedAt: "desc" },
+      select: { status: true, error: true, startedAt: true },
+    });
+    if (
+      last?.status === "error" &&
+      last.error === error &&
+      Date.now() - last.startedAt.getTime() < 60 * 60 * 1000
+    ) {
+      return;
+    }
+    const completedAt = new Date();
+    await prisma.cronJobLog.create({
+      data: {
+        userId: integration.userId,
+        integrationId: integration.id,
+        jobType: "sync-integration",
+        status: "error",
+        startedAt,
+        completedAt,
+        duration: completedAt.getTime() - startedAt.getTime(),
+        error,
+        details: { integrationName: integration.name, triggeredBy: "cron" },
+      },
+    });
+  } catch (logError) {
+    console.error(`[CRON] Η αποτυχία του ${integration.name} δεν καταγράφηκε:`, logError);
+  }
+}
+
+/**
  * Εσωτερική εργασία — δεν προέρχεται από `SoftOneIntegration`, γι' αυτό έχει
  * δικό της αναγνωριστικό με πρόθεμα.
  */
@@ -320,11 +378,12 @@ export async function initializeCronJobs() {
         (dbError as Error & { name?: string })?.name === "PrismaClientInitializationError";
       if (isConnectionError) {
         console.warn(
-          "[CRON] Database unreachable - skipping cron init. Set NODE_ENV=production and ensure DATABASE_URL is reachable from this host. Will retry on next restart."
+          "[CRON] Database unreachable - skipping cron init. Set NODE_ENV=production and ensure DATABASE_URL is reachable from this host. Will retry automatically."
         );
       } else {
         console.error("[CRON] Database error loading integrations:", msg);
       }
+      retryInitialization();
       return;
     }
 
@@ -359,8 +418,8 @@ export async function initializeCronJobs() {
     if (error instanceof Error) {
       console.error("[CRON] Error details:", error.message, error.stack);
     }
-    // Don't mark as initialized if there was an error
-    // This allows the system to retry on next server restart
+    // Don't mark as initialized if there was an error, so the retry can run
+    retryInitialization();
   }
 }
 
@@ -418,7 +477,8 @@ export async function scheduleIntegration(integrationId: string) {
     const task = cron.schedule(
       normalizedCronExpression,
       async () => {
-        const executionTime = new Date().toISOString();
+        const startedAt = new Date();
+        const executionTime = startedAt.toISOString();
         console.log(`[CRON] [${executionTime}] Executing sync for integration: ${integration.name} (${integrationId})`);
         try {
           // Call the sync API route
@@ -443,16 +503,19 @@ export async function scheduleIntegration(integrationId: string) {
           if (!response.ok) {
             const errorText = await response.text();
             console.error(`[CRON] [${executionTime}] Sync failed for ${integration.name} (status: ${response.status}):`, errorText.substring(0, 500));
+            let failure = `HTTP ${response.status}: ${errorText}`;
             
             // Try to parse as JSON if it looks like JSON
             if (isJson) {
               try {
                 const errorJson = JSON.parse(errorText);
+                if (typeof errorJson?.error === "string") failure = errorJson.error;
                 console.error(`[CRON] [${executionTime}] Error details:`, errorJson);
               } catch (e) {
                 // Not JSON, already logged as text
               }
             }
+            await recordSyncFailure(integration, startedAt, failure);
           } else {
             if (isJson) {
               try {
@@ -465,6 +528,7 @@ export async function scheduleIntegration(integrationId: string) {
             } else {
               const text = await response.text();
               console.warn(`[CRON] [${executionTime}] Non-JSON response for ${integration.name} (content-type: ${contentType}):`, text.substring(0, 500));
+              await recordSyncFailure(integration, startedAt, `Μη αναμενόμενη απάντηση από ${response.url} (${contentType ?? "χωρίς τύπο"})`);
             }
           }
         } catch (error) {
@@ -472,6 +536,12 @@ export async function scheduleIntegration(integrationId: string) {
           if (error instanceof Error) {
             console.error(`[CRON] [${executionTime}] Error stack:`, error.stack);
           }
+          const cause = error instanceof Error && error.cause instanceof Error ? ` (${error.cause.message})` : "";
+          await recordSyncFailure(
+            integration,
+            startedAt,
+            `${error instanceof Error ? error.message : String(error)}${cause}`
+          );
         }
       },
       {
