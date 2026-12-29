@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getLogFiles, readLogEntries } from "@/lib/lpr-logger";
+import { denyUnlessStaff } from "@/lib/require-staff";
 
 /**
  * GET /api/lpr-logs
@@ -10,6 +11,9 @@ import { getLogFiles, readLogEntries } from "@/lib/lpr-logger";
  * - days: Number of days to look back (default: 7)
  */
 export async function GET(request: Request) {
+  const denied = await denyUnlessStaff(["ADMIN", "MANAGER"]);
+  if (denied) return denied;
+
   try {
     const { searchParams } = new URL(request.url);
     const limit = parseInt(searchParams.get("limit") || "1000", 10);

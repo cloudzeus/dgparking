@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { denyUnlessStaff } from "@/lib/require-staff";
 import { getContractInfoByPlate } from "@/lib/contract-cars";
 
 /**
@@ -13,6 +14,9 @@ import { getContractInfoByPlate } from "@/lib/contract-cars";
  * - limit: Maximum number of events to return (default: 10)
  */
 export async function GET(request: Request) {
+  const denied = await denyUnlessStaff();
+  if (denied) return denied;
+
   try {
     const { searchParams } = new URL(request.url);
     const sinceParam = searchParams.get("since");

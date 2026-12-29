@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { denyUnlessStaff } from "@/lib/require-staff";
 import { prisma } from "@/lib/prisma";
 import { normalizePlate } from "@/lib/plate";
 import { wallClockNow } from "@/lib/parking-time";
@@ -32,6 +33,9 @@ import { applyCameraPass } from "@/lib/parking-inventory";
  * αντί να διορθώνεται σιωπηλά.
  */
 export async function POST(request: Request) {
+  const denied = await denyUnlessStaff();
+  if (denied) return denied;
+
   try {
     const session = await auth();
     if (!session?.user) {

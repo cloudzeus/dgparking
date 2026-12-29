@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { denyUnlessStaff } from "@/lib/require-staff";
 import { isReadablePlate, wallClockNow } from "@/lib/parking-time";
 
 /**
@@ -9,6 +10,9 @@ import { isReadablePlate, wallClockNow } from "@/lib/parking-time";
  * Used for time-based charts on the dashboard.
  */
 export async function GET(request: Request) {
+  const denied = await denyUnlessStaff();
+  if (denied) return denied;
+
   try {
     const { searchParams } = new URL(request.url);
     const dateParam = searchParams.get("date");

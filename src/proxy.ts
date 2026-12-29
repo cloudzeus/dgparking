@@ -18,6 +18,11 @@ const roleRoutes: Record<string, string[]> = {
   // Ο πελάτης ΔΕΝ βλέπει τη διαχείριση. Παλιότερα το `/dashboard` επέτρεπε και
   // CLIENT, οπότε ένας πελάτης έβλεπε κινήσεις, συμβάσεις και στοιχεία άλλων.
   "/dashboard": ["ADMIN", "MANAGER", "EMPLOYEE"],
+  // Το ίδιο και για τα δεδομένα πίσω από τη σελίδα: πινακίδες, φωτογραφίες και
+  // κινήσεις όλων των πελατών.
+  "/api/dashboard": ["ADMIN", "MANAGER", "EMPLOYEE"],
+  "/lpr-logs": ["ADMIN", "MANAGER"],
+  "/api/lpr-logs": ["ADMIN", "MANAGER"],
 };
 
 /** Πού στέλνουμε κάποιον που δεν έχει δικαίωμα στη διαδρομή που ζήτησε. */
@@ -101,6 +106,9 @@ const authProxy = auth((req) => {
     const [, allowedRoles] = matched;
     {
       if (!userRole || !allowedRoles.includes(userRole)) {
+        if (nextUrl.pathname.startsWith("/api/")) {
+          return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
+        }
         return NextResponse.redirect(new URL(homeFor(userRole), nextUrl));
       }
     }
