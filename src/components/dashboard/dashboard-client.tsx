@@ -252,13 +252,11 @@ interface DashboardClientProps {
   contractInfoByPlate?: Record<string, ContractInfo>;
   /** Plates that have at least one IN event (from full history). Used so "NO IN CAPTURED" is only shown when plate truly never had IN. */
   platesWithIn?: string[];
-  /** Πινακίδες που υπάρχουν στο ψηφιακό πελατολόγιο του ERP. */
-  platesInErp?: string[];
   /** Οι πινακίδες που βρίσκονται μέσα, από την απογραφή. */
   insidePlates?: string[];
 }
 
-export function DashboardClient({ user, stats, recentEvents, materialLicensePlates, platesInItems = new Set(), contractInfoByPlate = {}, platesWithIn: platesWithInProp = [], platesInErp = [], insidePlates = [] }: DashboardClientProps) {
+export function DashboardClient({ user, stats, recentEvents, materialLicensePlates, platesInItems = new Set(), contractInfoByPlate = {}, platesWithIn: platesWithInProp = [], insidePlates = [] }: DashboardClientProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   
   // Debug: Log material license plates on mount
@@ -349,8 +347,7 @@ export function DashboardClient({ user, stats, recentEvents, materialLicensePlat
    * Η υπογραφή της απογραφής: πόσα και ποια είναι μέσα.
    *
    * Το poll τρέχει κάθε 5 δευτερόλεπτα, αλλά νέο render ζητάμε ΜΟΝΟ όταν
-   * αυτή αλλάξει. Η σελίδα διαβάζει και το ERP, οπότε ένα refresh ανά πέρασμα
-   * είναι φθηνό· ένα refresh ανά πεντάλεπτο θα ήταν σπατάλη.
+   * αυτή αλλάξει.
    */
   const insideSignature = useRef<string | null>(null);
 
@@ -366,12 +363,34 @@ export function DashboardClient({ user, stats, recentEvents, materialLicensePlat
     router.refresh();
   };
 
-  // Πινακίδες με εγγραφή στο ψηφιακό πελατολόγιο. Κενό σύνολο σημαίνει ότι η
-  // ανάγνωση του ERP απέτυχε — τότε δεν δείχνουμε σήμα, αντί να σημάνουμε τα πάντα.
-  const platesInErpSet = useMemo(
-    () => new Set(platesInErp.map((p) => p.trim().toUpperCase())),
-    [platesInErp]
-  );
+  // Πινακίδες με εγγραφή στο ψηφιακό πελατολόγιο. Κενό σύνολο σημαίνει ότι το ERP
+  // δεν έχει διαβαστεί (ακόμα) — τότε δεν δείχνουμε σήμα, αντί να σημάνουμε τα πάντα.
+  const [platesInErpSet, setPlatesInErpSet] = useState<Set<string>>(() => new Set());
+
+  // Διαβάζεται αφού ανοίξει η οθόνη και κάθε φορά που αλλάζει η απογραφή. Ξανά
+  // μετά από ένα λεπτό: η εγγραφή στο ERP μπορεί να γίνει λίγο μετά το πέρασμα.
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const res = await fetch("/api/dashboard/erp-plates");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (active && data.success && Array.isArray(data.plates)) {
+          setPlatesInErpSet(new Set((data.plates as string[]).map((p) => p.trim().toUpperCase())));
+        }
+      } catch (error) {
+        console.warn("[DASHBOARD] ERP plates failed:", error);
+      }
+    };
+    void load();
+    const again = setTimeout(load, 60_000);
+    return () => {
+      active = false;
+      clearTimeout(again);
+    };
+  }, [insidePlates]);
+
   const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {

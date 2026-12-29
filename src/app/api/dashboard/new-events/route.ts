@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { denyUnlessStaff } from "@/lib/require-staff";
-import { getContractInfoByPlate } from "@/lib/contract-cars";
 
 /**
  * GET /api/dashboard/new-events
@@ -182,27 +181,13 @@ export async function GET(request: Request) {
       durationMinutes: null,
     }));
 
-    // Η κατάσταση «ποια είναι μέσα», μαζί με τα συμβάντα.
-    //
-    // Χωρίς αυτό, η κάρτα εμφανιζόταν αμέσως αλλά ο μετρητής του συμβολαίου
-    // έμενε στο νούμερο που είχε υπολογιστεί όταν φορτώθηκε η σελίδα: δύο
-    // αυτοκίνητα έμπαιναν και η κάρτα τους εξακολουθούσε να λέει 16/48.
-    // Αστοχία εδώ δεν ρίχνει το poll — τα συμβάντα είναι το κύριο.
-    let inside: {
-      plates: string[];
-      count: number;
-      contracts: Record<string, { num01: number; carsIn: number; rank: number | null; slotType?: string }>;
-    } | null = null;
+    // Ποια οχήματα είναι μέσα, μαζί με τα συμβάντα. Μόλις αλλάξει, η οθόνη ζητά
+    // νέο render και οι μετρητές των συμβολαίων υπολογίζονται εκεί — γι' αυτό
+    // δεν στέλνονται από εδώ. Αστοχία εδώ δεν ρίχνει το poll.
+    let inside: { plates: string[]; count: number } | null = null;
     try {
-      const [rows, info] = await Promise.all([
-        prisma.parkingInventory.findMany({ select: { plate: true } }),
-        getContractInfoByPlate(),
-      ]);
-      const contracts: Record<string, { num01: number; carsIn: number; rank: number | null; slotType?: string }> = {};
-      for (const [plate, i] of info) {
-        contracts[plate] = { num01: i.num01, carsIn: i.carsIn, rank: i.rank, slotType: i.slotType };
-      }
-      inside = { plates: rows.map((r) => r.plate), count: rows.length, contracts };
+      const rows = await prisma.parkingInventory.findMany({ select: { plate: true } });
+      inside = { plates: rows.map((r) => r.plate), count: rows.length };
     } catch (error) {
       console.error("[DASHBOARD-NEW-EVENTS] Inside state failed:", error);
     }
