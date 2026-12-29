@@ -10,6 +10,7 @@
 import { writeFile, mkdir } from "fs/promises";
 import { join } from "path";
 import { existsSync } from "fs";
+import { withoutImages } from "@/lib/lpr-payload";
 
 const LOGS_DIR = process.env.LPR_LOGS_DIR || join(process.cwd(), "logs", "lpr");
 const MAX_LOG_FILE_SIZE = 10 * 1024 * 1024; // 10MB per file
@@ -37,21 +38,18 @@ function getLogFilePath(): string {
  * Rotate log files if they get too large
  */
 async function rotateLogFileIfNeeded(filePath: string): Promise<string> {
-  try {
-    const fs = await import("fs/promises");
-    const stats = await fs.stat(filePath);
-    
-    if (stats.size > MAX_LOG_FILE_SIZE) {
-      // File is too large, create a new one with timestamp
-      const timestamp = Date.now();
-      const newPath = filePath.replace(".jsonl", `-${timestamp}.jsonl`);
-      return newPath;
+  const fs = await import("fs/promises");
+  // Αριθμημένα αρχεία (-1, -2, …): με timestamp στο όνομα, μόλις γέμιζε το
+  // πρώτο αρχείο κάθε επόμενο μήνυμα έγραφε δικό του νέο αρχείο.
+  for (let part = 0; ; part++) {
+    const candidate = part === 0 ? filePath : filePath.replace(".jsonl", `-${part}.jsonl`);
+    try {
+      const stats = await fs.stat(candidate);
+      if (stats.size <= MAX_LOG_FILE_SIZE) return candidate;
+    } catch {
+      return candidate; // Δεν υπάρχει ακόμα
     }
-  } catch (error) {
-    // File doesn't exist yet, that's fine
   }
-  
-  return filePath;
 }
 
 /**
@@ -124,7 +122,7 @@ export async function logWebhookMessage(
       receivedAt: Date.now(),
       event: data.event || (data.plate ? "recognition" : "unknown"),
       device: data.device,
-      data: data,
+      data: withoutImages(data),
       metadata: {
         ipAddress: metadata?.ipAddress,
         userAgent: metadata?.userAgent,

@@ -4,6 +4,7 @@ import { applyCameraPass } from "@/lib/parking-inventory";
 import { prisma } from "@/lib/prisma";
 import { uploadImageToBunnyCDN } from "@/lib/bunny-cdn";
 import { logWebhookMessage } from "@/lib/lpr-logger";
+import { withoutImages } from "@/lib/lpr-payload";
 import { LprImageType, LprDirection, LprPlateType, LprVehicleType } from "@prisma/client";
 
 /**
@@ -1036,7 +1037,7 @@ async function processListEvent(
       licensePlate,
       listType: data.list_type,
       matchStatus: data.match_status,
-      additionalData: data as any,
+      additionalData: withoutImages(data) as any,
     },
   });
 
@@ -1062,7 +1063,7 @@ async function processAttributesEvent(
       vehicleBrand: data.vehicle_brand,
       vehicleType: mapVehicleType(data.vehicle_type),
       plateColor: data.plate_color,
-      additionalData: data as any,
+      additionalData: withoutImages(data) as any,
     },
   });
 
@@ -1087,7 +1088,7 @@ async function processViolationEvent(
       violationType: data.violation_type,
       region: data.region,
       regionName: data.region_name,
-      details: data as any,
+      details: withoutImages(data) as any,
     },
   });
 

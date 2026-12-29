@@ -50,6 +50,43 @@ async function getPlatesStillInsideWithEntryTime(
   return result;
 }
 
+async function queryContractSource() {
+  const [activeInst, itemsWithCode] = await Promise.all([
+    prisma.iNST.findMany({
+      where: { WDATETO: { gte: new Date() }, ISACTIVE: 1, lines: { some: {} } },
+      select: { INST: true, NUM01: true, lines: { select: { MTRL: true } } },
+    }),
+    prisma.iTEMS.findMany({
+      where: { CODE: { not: null } },
+      select: { MTRL: true, CODE: true },
+    }),
+  ]);
+  return { activeInst, itemsWithCode };
+}
+
+/**
+ * Ενεργές συμβάσεις και είδη, κρατημένα στη μνήμη για ένα λεπτό.
+ *
+ * Κάθε ανοιχτό dashboard ρωτά κάθε 5 δευτερόλεπτα· χωρίς αυτό, κάθε ερώτημα
+ * ξαναδιάβαζε ~26.000 είδη. Αλλάζουν μόνο με τον συγχρονισμό του ERP. Το ποια
+ * οχήματα είναι ΜΕΣΑ δεν κρατιέται ποτέ — διαβάζεται πάντα από την απογραφή.
+ */
+const CONTRACT_SOURCE_TTL_MS = 60_000;
+let contractSource: { loadedAt: number; data: ReturnType<typeof queryContractSource> } | null = null;
+
+export function loadContractSource(): ReturnType<typeof queryContractSource> {
+  if (contractSource && Date.now() - contractSource.loadedAt < CONTRACT_SOURCE_TTL_MS) {
+    return contractSource.data;
+  }
+  const entry = { loadedAt: Date.now(), data: queryContractSource() };
+  contractSource = entry;
+  // Μια αποτυχία δεν πρέπει να μείνει στη μνήμη.
+  entry.data.catch(() => {
+    if (contractSource === entry) contractSource = null;
+  });
+  return entry.data;
+}
+
 type ContractState = {
   activeInst: {
     INST: number;
@@ -68,18 +105,7 @@ type ContractState = {
  * Τρία ερωτήματα συνολικά.
  */
 async function loadContractState(): Promise<ContractState> {
-  const now = new Date();
-
-  const [activeInst, itemsWithCode] = await Promise.all([
-    prisma.iNST.findMany({
-      where: { WDATETO: { gte: now }, ISACTIVE: 1, lines: { some: {} } },
-      select: { INST: true, NUM01: true, lines: { select: { MTRL: true } } },
-    }),
-    prisma.iTEMS.findMany({
-      where: { CODE: { not: null } },
-      select: { MTRL: true, CODE: true },
-    }),
-  ]);
+  const { activeInst, itemsWithCode } = await loadContractSource();
 
   const mtrlToPlate = new Map<string, string>();
   for (const item of itemsWithCode) {

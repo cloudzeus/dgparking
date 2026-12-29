@@ -5,7 +5,7 @@ import { activeContractWhere } from "@/lib/contract-active";
 import { DeviationSummary } from "@/components/dashboard/deviation-summary";
 import { fetchErpStays } from "@/lib/parking-reconcile";
 import { wallClockNow } from "@/lib/parking-time";
-import { getContractInfoByPlate } from "@/lib/contract-cars";
+import { getContractInfoByPlate, loadContractSource } from "@/lib/contract-cars";
 import { DashboardClient } from "@/components/dashboard/dashboard-client";
 
 /**
@@ -121,8 +121,7 @@ export default async function DashboardPage() {
   // ερώτημα κοστίζει δευτερόλεπτα.
   const [
     fetchedImages,
-    itemsWithCode,
-    activeInstWithLines,
+    { itemsWithCode, activeInst: activeInstWithLines },
     contractInfoMap,
     contractsWithPlatesCount,
   ] = await Promise.all([
@@ -133,14 +132,7 @@ export default async function DashboardPage() {
           orderBy: { createdAt: "desc" },
         })
       : Promise.resolve([]),
-    prisma.iTEMS.findMany({
-      where: { CODE: { not: null } },
-      select: { MTRL: true, CODE: true },
-    }),
-    prisma.iNST.findMany({
-      where: { WDATETO: { gte: now }, ISACTIVE: 1, lines: { some: {} } },
-      select: { lines: { select: { MTRL: true } } },
-    }),
+    loadContractSource(),
     getContractInfoByPlate(),
     prisma.iNST.count({ where: { ...activeContractWhere(now), lines: { some: {} } } }),
   ]);
@@ -176,6 +168,15 @@ export default async function DashboardPage() {
 
   // Normalize plate for matching (same card: vehicle was IN, then OUT — stop counting, show total time)
   const norm = (p: string | null) => (p || "").trim().toUpperCase();
+  // Περάσματα ανά πινακίδα, ώστε κάθε συμβάν να ψάχνει μόνο τα δικά του και όχι
+  // ολόκληρη τη λίστα (έως 2.000 × 2.000 συγκρίσεις σε κάθε άνοιγμα).
+  const passesByPlate = new Map<string, typeof recognitionEvents>();
+  for (const e of recognitionEvents) {
+    const plate = norm(e.licensePlate);
+    const passes = passesByPlate.get(plate);
+    if (passes) passes.push(e);
+    else passesByPlate.set(plate, [e]);
+  }
   // Calculate durations for IN/OUT pairs: when vehicle goes OUT, match to same plate's IN, stop counting, set total time
   const eventsWithDurations = recognitionEvents.map((event) => {
     let durationMinutes: number | null = null;
@@ -184,9 +185,8 @@ export default async function DashboardPage() {
       try {
         if (event.direction === "OUT") {
           // Vehicle going away: find the IN event for this plate (same card was counting time), compute total
-          const matchingInEvent = recognitionEvents
+          const matchingInEvent = (passesByPlate.get(eventPlate) ?? [])
             .filter((e) =>
-              norm(e.licensePlate) === eventPlate &&
               e.direction === "IN" &&
               new Date(e.recognitionTime).getTime() < new Date(event.recognitionTime).getTime()
             )
@@ -198,9 +198,8 @@ export default async function DashboardPage() {
             durationMinutes = Math.round(durationMs / (1000 * 60));
           }
         } else if (event.direction === "IN") {
-          const matchingOutEvent = recognitionEvents
+          const matchingOutEvent = (passesByPlate.get(eventPlate) ?? [])
             .filter((e) =>
-              norm(e.licensePlate) === eventPlate &&
               e.direction === "OUT" &&
               new Date(e.recognitionTime).getTime() > new Date(event.recognitionTime).getTime()
             )
