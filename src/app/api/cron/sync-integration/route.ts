@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authenticateSoftOneAPI, getSoftOneTableData, getSoftOneSqlData, setSoftOneData } from "@/lib/softone-api";
+import { buildDirectReadFilter } from "@/lib/softone-direct-filter";
 import { decrypt } from "@/lib/encryption";
 import { getCronProgress, saveCronProgress, clearCronProgress } from "@/lib/cron-progress";
 
@@ -497,8 +498,20 @@ export async function POST(request: Request) {
         }
       }
       
-      // Convert SqlData response format to match GetTable format
-      if (sqlDataResult.success && sqlDataResult.rows) {
+      // Τα SQL scripts του SoftOne μπορεί να απαντούν «επιτυχία» με 0 γραμμές ενώ υπάρχουν
+      // αλλαγές (συνέβη από 15/12/2026). Τότε διαβάζουμε απευθείας τον πίνακα, μόνο για την
+      // εταιρεία της σύνδεσης και μόνο ό,τι άλλαξε από τον τελευταίο επιτυχημένο συγχρονισμό.
+      const directFilter = isCronRequest
+        ? buildDirectReadFilter(tableNameUpper, integration.connection.company, lastSyncAt)
+        : null;
+      if (directFilter && (!sqlDataResult.success || !sqlDataResult.rows?.length)) {
+        console.log(`[SYNC] ${tableName}: SqlData ${sqlName} χωρίς γραμμές → GetTable`);
+        filter = directFilter;
+        filters = undefined;
+        shouldUseSqlData = false;
+        erpDataResult = null;
+      } else if (sqlDataResult.success && sqlDataResult.rows) {
+        // Convert SqlData response format to match GetTable format
         erpDataResult = {
           success: true,
           data: sqlDataResult.rows, // SqlData returns 'rows', GetTable returns 'data'
